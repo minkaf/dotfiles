@@ -7,3 +7,6 @@ dunst/.config/dunst/dunstrc.d/
 ghostty/.config/ghostty/colors
 tmux/.config/tmux/colors.conf
 waybar/.config/waybar/theme.css
+
+Workpuls-Wayland.AppImage
+Workpuls.AppImage
