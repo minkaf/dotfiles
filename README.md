@@ -5,7 +5,8 @@ My dotfiles
 
 ```sh
 cd ~/dotfiles
-stow fish i3 i3status rofi ghostty tmux fastfetch
+mkdir -p ~/.local/bin   # so stow links files into it instead of symlinking the whole dir
+stow --no-folding fish i3 i3status rofi ghostty tmux fastfetch
 ```
 
 ## Dependencies
