@@ -1,0 +1,169 @@
+/* Mono + palette red: solid near-black, white text, #f43f5e accent.
+   Works on any wallpaper. */
+@define-color bg      #0e0e10;   /* solid near-black */
+@define-color edge    @accent;   /* block outline: accent red */
+@define-color fg      #ffffff;   /* main text */
+@define-color dim     #b0b0b8;   /* stats, window title, inactive workspaces */
+@define-color faint   #7c7c86;   /* empty workspaces only */
+@define-color accent  #f43f5e;   /* palette red (same as crit): active workspace, outlines */
+@define-color on-accent #0e0e10; /* text on the accent fill */
+@define-color warn    #fbbf24;   /* amber: charging / warning */
+@define-color crit    #f43f5e;   /* red: critical */
+
+* {
+    font-family: "MesloLGS Nerd Font Propo", sans-serif;
+    font-size: 13px;
+    font-weight: bold;
+    min-height: 0;
+    border: none;
+    border-radius: 0;
+}
+
+window#waybar {
+    background: transparent;
+    color: @fg;
+}
+
+/* the three islands; matches Hyprland rounding = 4 */
+.modules-left,
+.modules-center,
+.modules-right {
+    background: @bg;
+    border: 2px solid @edge;
+    border-radius: 4px;
+    padding: 0 4px;
+}
+
+/* workspaces: plain numbers in even tiles; active one is a solid sky tile */
+#workspaces button {
+    min-width: 24px;
+    padding: 0 2px;
+    margin: 4px 1px;
+    color: @dim;
+    background: transparent;
+    box-shadow: none;
+    border-radius: 3px;
+    transition: all 0.2s ease;
+}
+#workspaces button label {
+    font-size: 14px;
+    font-weight: bold;
+}
+#workspaces button:hover {
+    color: @fg;
+    background: rgba(255, 255, 255, 0.08);
+}
+#workspaces button.empty {
+    color: @faint;
+}
+#workspaces button.active {
+    color: @on-accent;
+    background: @accent;
+}
+#workspaces button.urgent {
+    color: @warn;
+}
+
+#clock {
+    padding: 0 10px;
+    color: @fg;
+}
+
+/* focused window title, after a thin divider; hidden on empty workspaces */
+#window {
+    color: @dim;
+    font-weight: normal;
+    padding: 0 10px;
+    margin: 7px 0;
+    border-left: 1px solid #3a3a42;
+}
+window#waybar.empty #window {
+    border: none;
+    padding: 0;
+    margin: 0;
+}
+
+/* cava visualizer, after a divider; hides itself when silent */
+#custom-cava {
+    color: @accent;
+    padding: 0 10px;
+    margin: 7px 0;
+    border-left: 1px solid #3a3a42;
+}
+
+/* now playing, right after the visualizer; hides itself when idle */
+#custom-media {
+    color: @dim;
+    font-weight: normal;
+    padding: 0 10px 0 0;
+}
+
+/* recording indicator: blinking red dot, only shown while recording */
+@keyframes rec-blink { 50% { opacity: 0.35; } }
+#custom-recording {
+    color: @crit;
+    margin: 7px 0;
+    padding: 0 10px 0 8px;
+    border-right: 1px solid #3a3a42;
+    animation: rec-blink 1.2s ease-in-out infinite;
+}
+
+/* Workpuls agent health: quiet when fine, amber/red when tracking or uploads break */
+#custom-workpuls {
+    color: @dim;
+    margin: 7px 0;
+    padding: 0 10px 0 8px;
+    border-right: 1px solid #3a3a42;
+}
+#custom-workpuls.out  { color: @faint; }
+#custom-workpuls.warn { color: @warn; }
+#custom-workpuls.fail { color: @crit; }
+
+/* tray sits first on the right, with a divider after it */
+#tray {
+    margin: 7px 0;
+    padding: 0 10px 0 8px;
+    border-right: 1px solid #3a3a42;
+}
+#tray > .passive { -gtk-icon-effect: dim; }
+#tray > .needs-attention { -gtk-icon-effect: highlight; }
+
+#cpu,
+#memory,
+#temperature,
+#backlight,
+#pulseaudio,
+#network,
+#battery {
+    padding: 0 8px;
+}
+/* stats group (cpu, ram, temp) reads quieter than the controls */
+#cpu, #memory, #temperature { color: @dim; }
+/* thin divider between stats and controls */
+#temperature { border-right: 1px solid #3a3a42; margin: 7px 0; padding: 0 10px 0 8px; }
+#cpu.warning, #memory.warning { color: @warn; }
+#cpu.critical, #memory.critical, #temperature.critical { color: @crit; }
+#pulseaudio.muted,
+#network.disconnected {
+    color: @dim;
+}
+#battery.charging,
+#battery.plugged {
+    color: @warn;
+}
+#battery.warning:not(.charging) {
+    color: @warn;
+}
+#battery.critical:not(.charging) {
+    color: @crit;
+}
+
+tooltip {
+    background: @bg;
+    border: 1px solid @accent;
+    border-radius: 4px;
+}
+tooltip label {
+    color: @fg;
+    font-weight: normal;
+}

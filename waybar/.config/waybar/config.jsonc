@@ -1,0 +1,137 @@
+// "Mono + palette red" — small three-island bar for Hyprland
+{
+    "layer": "top",
+    "position": "top",
+    "height": 32,
+    "margin-top": 5,
+    "margin-left": 5,
+    "margin-right": 5,
+    "spacing": 0,
+    "reload_style_on_change": true,
+
+    "modules-left": ["clock", "hyprland/window", "custom/cava", "custom/media"],
+    "modules-center": ["hyprland/workspaces"],
+    "modules-right": ["custom/workpuls", "custom/recording", "tray", "cpu", "memory", "temperature", "backlight", "pulseaudio", "network", "battery"],
+
+    "hyprland/workspaces": {
+        "format": "{id}",
+        "persistent-workspaces": { "*": 5 },
+        "on-scroll-up": "hyprctl dispatch workspace e-1",
+        "on-scroll-down": "hyprctl dispatch workspace e+1"
+    },
+
+    "hyprland/window": {
+        "format": "{title}",
+        "max-length": 32,
+        "separate-outputs": true
+    },
+
+    "custom/cava": {
+        "exec": "$HOME/.config/waybar/scripts/cava.sh",
+        "format": "{}",
+        "tooltip": false,
+        "restart-interval": 5
+    },
+
+    // now playing (any MPRIS player); hidden when nothing is playing/paused
+    "custom/media": {
+        "exec": "$HOME/.config/waybar/scripts/media.sh",
+        "format": "{}",
+        "max-length": 40,
+        "tooltip": false,
+        "restart-interval": 5,
+        "on-click": "playerctl play-pause",
+        "on-scroll-up": "playerctl previous",
+        "on-scroll-down": "playerctl next"
+    },
+
+    // Workpuls agent health (see ~/dotfiles/workpuls/wpstat); hidden when it isn't running
+    "custom/workpuls": {
+        "exec": "$HOME/.local/bin/wpstat --waybar",
+        "return-type": "json",
+        "interval": 15,
+        "on-click": "ghostty -e $HOME/.local/bin/wpstat watch"
+    },
+
+    "custom/recording": {
+        "exec": "pgrep -f '^gpu-screen-recorder' >/dev/null && echo '● REC'",
+        "interval": 5,
+        "signal": 8,
+        "tooltip-format": "Recording, click to stop",
+        "on-click": "$HOME/.config/rofi/recordmenu_hypr.sh"
+    },
+
+    "clock": {
+        "format": "{:%a %d  %H:%M}",
+        "tooltip-format": "<tt><small>{calendar}</small></tt>",
+        "calendar": {
+            "mode": "month",
+            "format": {
+                "today": "<span color='#f43f5e'><b>{}</b></span>"
+            }
+        }
+    },
+
+    "cpu": {
+        "interval": 3,
+        "format": "\uf4bc {usage}%",
+        "states": { "warning": 70, "critical": 90 },
+        "on-click": "ghostty -e btop"
+    },
+
+    "memory": {
+        "interval": 5,
+        "format": "\uefc5 {percentage}%",
+        "states": { "warning": 70, "critical": 90 },
+        "tooltip-format": "{used:0.1f} / {total:0.1f} GiB used",
+        "on-click": "ghostty -e btop"
+    },
+
+    "temperature": {
+        "hwmon-path-abs": "/sys/devices/platform/coretemp.0/hwmon",
+        "input-filename": "temp1_input",
+        "critical-threshold": 85,
+        "interval": 3,
+        "format": "{icon} {temperatureC}\u00b0",
+        "format-icons": ["\uf2cb", "\uf2c9", "\uf2c7"]
+    },
+
+    "backlight": {
+        "device": "intel_backlight",
+        "format": "{icon} {percent}%",
+        "format-icons": ["\udb80\udcde", "\udb80\udcdf", "\udb80\udce0"],
+        "scroll-step": 5
+    },
+
+    "pulseaudio": {
+        "format": "{icon} {volume}%",
+        "format-muted": "󰖁",
+        "format-icons": { "default": ["", "", ""] },
+        "scroll-step": 5,
+        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+        "on-click-right": "pavucontrol"
+    },
+
+    "network": {
+        "format-wifi": "",
+        "format-ethernet": "󰌘",
+        "format-disconnected": "󰤮",
+        "tooltip-format-wifi": "{essid}  {signalStrength}%\n{ipaddr}",
+        "tooltip-format-ethernet": "{ifname}\n{ipaddr}",
+        "on-click-right": "nm-connection-editor"
+    },
+
+    "battery": {
+        "states": { "warning": 30, "critical": 15 },
+        "format": "{icon} {capacity}%",
+        "format-charging": "󰂄 {capacity}",
+        "format-plugged": " {capacity}",
+        "format-icons": ["", "", "", "", ""],
+        "tooltip-format": "{timeTo}"
+    },
+
+    "tray": {
+        "icon-size": 14,
+        "spacing": 8
+    }
+}

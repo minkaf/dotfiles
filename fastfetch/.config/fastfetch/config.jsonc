@@ -1,0 +1,34 @@
+// Minimal fastfetch — small logo, icon keys, only the useful bits.
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "small",
+    "padding": { "top": 1, "left": 2, "right": 3 }
+  },
+  "display": {
+    "separator": "  ",
+    "color": { "keys": "cyan", "title": "blue" },
+    "size": { "binaryPrefix": "si", "ndigits": 1 },
+    "percent": { "type": 9 },
+    "bar": { "char": { "elapsed": "■", "total": "·" }, "width": 10 }
+  },
+  "modules": [
+    "break",
+    { "type": "title", "format": "{user-name-colored}@{host-name-colored}" },
+    { "type": "custom", "format": "\u001b[90m─────────────────────────" },
+    { "type": "os",       "key": "󰣇", "format": "{name} {arch}" },
+    { "type": "kernel",   "key": "\uf17c", "format": "{release}" },
+    { "type": "uptime",   "key": "󰅐" },
+    { "type": "packages", "key": "󰏖", "format": "{all} ({pacman} pacman, {flatpak-all} flatpak)" },
+    { "type": "wm",       "key": "\uf2d2", "format": "{pretty-name}" },
+    { "type": "shell",    "key": "\uf489", "format": "{pretty-name}" },
+    { "type": "terminal", "key": "\ue795", "format": "{pretty-name}" },
+    { "type": "cpu",      "key": "󰻠", "format": "{name} ({cores-logical})" },
+    { "type": "gpu",      "key": "󰍛", "hideType": "integrated", "format": "{name}" },
+    { "type": "memory",   "key": "\uefc5", "format": "{used} / {total} {percentage}" },
+    { "type": "disk",     "key": "󰋊", "folders": "/", "format": "{size-used} / {size-total} {size-percentage}" },
+    { "type": "battery",  "key": "󰁹", "format": "{capacity} {status}" },
+    "break",
+    { "type": "colors", "symbol": "circle", "paddingLeft": 2 }
+  ]
+}

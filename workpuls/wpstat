@@ -1,0 +1,634 @@
+#!/usr/bin/env python3
+"""wpstat: health and analytics for the Workpuls (Insightful) Linux agent.
+
+Read-only. Reads the agent's local database (~/.config/workpuls-agent/storage),
+its daily logs and /proc. It never writes to the agent's files or talks to its server.
+
+  wpstat               one-shot health report (exit 0 ok / 1 warn / 2 fail)
+  wpstat today [DATE]  what was tracked on DATE (YYYY-MM-DD, default today)
+  wpstat watch         live view, refreshes every 2 s (Ctrl-C to quit)
+  wpstat --waybar      JSON for a waybar custom module
+"""
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter, defaultdict
+from urllib.parse import urlsplit
+
+AGENT_DIR = os.path.expanduser(os.environ.get("WPSTAT_AGENT_DIR", "~/.config/workpuls-agent"))
+DB_PATH = os.path.join(AGENT_DIR, "storage")
+LOG_DIR = os.path.join(AGENT_DIR, "logs", "main")
+
+BROWSERS = {"brave", "chromium", "chrome", "google-chrome", "vivaldi-bin", "opera", "msedge", "firefox", "librewolf", "zen"}
+MEDIA_TABLES = ["screenshots", "screen_recording", "recording_chunks", "video_session", "click_level_data"]
+QUEUE_TABLES = ["fragments", "activities", "shifts", "breaks", "alert-events"]
+# server calls that fail on every agent of this org and mean nothing
+NOISE_CALLS = re.compile(r"GET /agent/atm - 403|POST /agent/icon - 415")
+NOISE_ERRORS = re.compile(r"Missing feature permission|clearing video sessions|Couldn't get active window\. No active window")
+
+OK, WARN, FAIL, INFO = 0, 1, 2, -1
+
+# ---------------------------------------------------------------- output helpers
+COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+
+def c(code, s):
+    return f"\x1b[{code}m{s}\x1b[0m" if COLOR else s
+
+
+def dim(s): return c("2", s)
+def bold(s): return c("1", s)
+
+
+MARK = {OK: c("32", "✔"), WARN: c("33", "⚠"), FAIL: c("31", "✘"), INFO: c("36", "•")}
+
+
+def ago(ms_or_s, now=None):
+    """Human age of an epoch timestamp (ms or s)."""
+    if not ms_or_s:
+        return "never"
+    t = ms_or_s / 1000 if ms_or_s > 1e11 else ms_or_s
+    return dur((now or time.time()) - t) + " ago"
+
+
+def dur(sec):
+    sec = int(max(sec, 0))
+    if sec < 60:
+        return f"{sec}s"
+    if sec < 3600:
+        return f"{sec // 60}m{sec % 60:02d}s"
+    return f"{sec // 3600}h{sec % 3600 // 60:02d}m"
+
+
+def hm(sec):
+    sec = int(max(sec, 0))
+    return f"{sec // 3600}h {sec % 3600 // 60:02d}m"
+
+
+def clock(ms):
+    return dt.datetime.fromtimestamp(ms / 1000).strftime("%H:%M:%S") if ms else "-"
+
+
+# ---------------------------------------------------------------- data sources
+class DB:
+    """Read-only view of the agent's SQLite store."""
+
+    def __init__(self, path=DB_PATH):
+        self.tmp = None
+        if not os.path.exists(path):
+            raise FileNotFoundError(path)
+        try:
+            self.con = self._open(path)
+            self.con.execute("select count(*) from sqlite_master").fetchone()
+        except sqlite3.Error:
+            # locked mid-write or a hot journal: read a private copy instead
+            fd, self.tmp = tempfile.mkstemp(prefix="wpstat-", suffix=".db")
+            os.close(fd)
+            shutil.copyfile(path, self.tmp)
+            self.con = self._open(self.tmp)
+
+    @staticmethod
+    def _open(path):
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=3)
+        con.row_factory = sqlite3.Row
+        return con
+
+    def q(self, sql, *args):
+        try:
+            return self.con.execute(sql, args).fetchall()
+        except sqlite3.Error:
+            return []
+
+    def one(self, sql, *args):
+        r = self.q(sql, *args)
+        return r[0] if r else None
+
+    def store(self, prefix):
+        r = self.one("select data from store where id like ? order by updatedAt desc limit 1", prefix + "%")
+        try:
+            return json.loads(r["data"]) if r else {}
+        except (TypeError, ValueError):
+            return {}
+
+    def close(self):
+        self.con.close()
+        if self.tmp:
+            os.unlink(self.tmp)
+
+
+LOG_RE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.(\d{3}) - (\w+) - (.*)$")
+
+
+def read_log(day=None):
+    """Parsed lines (epoch_s, level, msg) of the given day's log, else the newest log."""
+    files = sorted(f for f in os.listdir(LOG_DIR) if f.endswith(".log")) if os.path.isdir(LOG_DIR) else []
+    name = f"{day or dt.date.today().isoformat()}.log"
+    if name not in files:
+        if day or not files:
+            return [], None
+        name = files[-1]
+    path = os.path.join(LOG_DIR, name)
+    out = []
+    with open(path, errors="replace") as fh:
+        for line in fh:
+            m = LOG_RE.match(line.rstrip("\n"))
+            if m:
+                t = time.mktime(time.strptime(m[1], "%Y-%m-%d %H:%M:%S")) + int(m[2]) / 1000
+                out.append((t, m[3], m[4].strip()))
+    return out, os.path.getmtime(path)
+
+
+def proc_table():
+    """[(pid, argv)] for this user's processes."""
+    out = []
+    uid = os.getuid()
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != uid:
+                continue
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                argv = [a.decode(errors="replace") for a in fh.read().split(b"\0") if a]
+        except OSError:
+            continue
+        if len(argv) == 1 and " " in argv[0]:
+            argv = argv[0].split(" ")  # Electron rewrites its title into one string
+        if argv:
+            out.append((int(pid), argv))
+    return out
+
+
+def proc_age(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as fh:
+            start_ticks = int(fh.read().rsplit(")", 1)[1].split()[19])
+        with open("/proc/uptime") as fh:
+            up = float(fh.read().split()[0])
+        return up - start_ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def find_agent():
+    """Main agent process info, or None."""
+    procs = proc_table()
+    main = idle = None
+    wayland = False
+    for pid, argv in procs:
+        exe = os.path.basename(argv[0])
+        joined = " ".join(argv)
+        if "Workpuls-Wayland" in joined:
+            wayland = True
+        if exe == "Workpuls" and not any(a.startswith("--type=") for a in argv):
+            main = pid
+        if exe == "wl-idle-watch":
+            idle = pid
+    if main is None:
+        return None
+    return {"pid": main, "age": proc_age(main), "idle_pid": idle, "wayland": wayland or idle is not None}
+
+
+def hypr_active():
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
+        return None
+    try:
+        out = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True, timeout=2).stdout
+        w = json.loads(out or "{}")
+        return w if w.get("address") else {}
+    except (subprocess.SubprocessError, ValueError, OSError):
+        return None
+
+
+def domain(url):
+    if not url:
+        return ""
+    if "://" not in url:
+        url = "http://" + url
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        return ""
+    return host[4:] if host.startswith("www.") else host
+
+
+# ---------------------------------------------------------------- health checks
+def collect(db, quick=False):
+    """Gather everything the views need into one dict."""
+    now_ms = int(time.time() * 1000)
+    s = {"now_ms": now_ms}
+    s["agent"] = find_agent()
+    s["shift"] = db.one("select * from shifts order by start desc limit 1")
+    s["break"] = db.one("select * from breaks where end = 0 or end is null order by start desc limit 1")
+    s["frag"] = db.one("select * from fragments order by start desc limit 1")
+    s["settings"] = db.store("settings-")
+    s["org"] = db.store("organization-")
+    s["last_synced"] = None
+    ls = db.one("select data from store where id like 'last-synced-%'")
+    if ls:
+        try:
+            s["last_synced"] = int(json.loads(ls["data"]))
+        except (TypeError, ValueError):
+            pass
+
+    queue = {}
+    for t in QUEUE_TABLES:
+        cols = {r["name"] for r in db.q(f"pragma table_info(`{t}`)")}
+        if "processed" not in cols:
+            continue
+        closed = "and end > 0" if "end" in cols else ""
+        tcol = "start" if "start" in cols else "timestamp"
+        r = db.one(f"select count(*) n, min({tcol}) oldest from `{t}` where processed = 0 {closed}")
+        open_n = db.one(f"select count(*) n from `{t}` where processed = 0 and end = 0") if "end" in cols else None
+        queue[t] = {"n": r["n"] if r else 0, "oldest": r["oldest"] if r else None, "open": open_n["n"] if open_n else 0}
+    s["queue"] = queue
+
+    s["media"] = {t: (db.one(f"select count(*) n from `{t}`") or {"n": 0})["n"] for t in MEDIA_TABLES}
+    day0 = int(time.mktime(dt.date.today().timetuple()) * 1000)
+    s["input"] = db.one(
+        "select coalesce(sum(keystrokes),0) k, coalesce(sum(mouseClicks),0) c, coalesce(sum(mouseScroll),0) sc,"
+        " coalesce(max(camera),0) cam, coalesce(max(mic),0) mic from fragments where start >= ?", day0)
+    br = db.one(
+        "select count(*) n, sum(coalesce(url,'') != '') u from fragments where start >= ? and lower(appFileName) in (%s)"
+        % ",".join("?" * len(BROWSERS)), day0, *sorted(BROWSERS))
+    s["browser"] = (br["n"] or 0, br["u"] or 0) if br else (0, 0)
+
+    log, log_mtime = read_log()
+    s["log_mtime"] = log_mtime
+    s["log"] = log
+    s["hypr"] = None if quick else hypr_active()
+    return s
+
+
+def checks(s, db=None, retry=True):
+    """List of (level, label, detail)."""
+    out = []
+    now = s["now_ms"] / 1000
+    agent = s["agent"]
+    shift = s["shift"]
+    clocked_in = bool(shift and not shift["end"])
+    s["clocked_in"] = clocked_in
+    on_break = bool(s["break"])
+
+    # agent process
+    if agent:
+        kind = "Wayland build" if agent["wayland"] else "stock build"
+        out.append((OK, "Agent running", f"{kind}, pid {agent['pid']}, up {dur(agent['age'] or 0)}"))
+        if agent["wayland"] or os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            if agent["idle_pid"]:
+                out.append((OK, "Idle detection", f"wl-idle-watch alive (pid {agent['idle_pid']})"))
+            else:
+                out.append((FAIL, "Idle detection", "wl-idle-watch not running: idle time will be wrong"))
+        if not agent["wayland"] and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            out.append((FAIL, "Build", "stock agent on Hyprland: apps/URLs will be 'Unknown'"))
+    else:
+        out.append((FAIL if clocked_in else WARN, "Agent running", "no Workpuls process found"))
+
+    # shift
+    if clocked_in:
+        detail = f"since {clock(shift['start'])} ({hm(now - shift['start'] / 1000)})"
+        if on_break:
+            detail += f", on break since {clock(s['break']['start'])}"
+        out.append((INFO, "Clocked in", detail))
+    else:
+        last = f"last shift ended {ago(shift['end'])}" if shift else "no shifts recorded"
+        out.append((INFO, "Clocked out", last))
+
+    # agent liveness via its log (it calls the server about once a minute)
+    if s["log_mtime"]:
+        age = now - s["log_mtime"]
+        lvl = OK if age < 180 else WARN if age < 600 else FAIL
+        if not agent:
+            lvl = INFO
+        out.append((lvl, "Agent log", f"last line {dur(age)} ago"))
+
+    if clocked_in and not on_break:
+        # tracking: an open fragment should exist and follow the focused window
+        f = s["frag"]
+        if not f:
+            out.append((WARN, "Tracking", "no fragments recorded this shift"))
+        elif f["end"]:
+            # the agent leaves short gaps between fragments; only a long one is a problem
+            gap = now - f["end"] / 1000
+            lvl = OK if gap < 120 else WARN
+            out.append((lvl, "Tracking", f"between fragments, last ended {dur(gap)} ago"))
+        else:
+            act = "active" if f["active"] else "idle"
+            out.append((OK, "Tracking", f"current: {f['app'] or '?'} ({act}) since {clock(f['start'])}"))
+            w = s["hypr"]
+            if w:
+                match = (w.get("title") or "") == (f["title"] or "")
+                if not match and retry and db is not None:
+                    time.sleep(3)  # the agent polls every second; give it a moment
+                    f2 = db.one("select * from fragments order by start desc limit 1")
+                    w = hypr_active() or w
+                    match = f2 is not None and (w.get("title") or "") == (f2["title"] or "")
+                if match:
+                    out.append((OK, "Matches focused window", "agent title == hyprctl activewindow"))
+                else:
+                    out.append((WARN, "Matches focused window",
+                                f"agent has '{f['app']}', Hyprland focus is '{w.get('class')}'"))
+            elif w == {}:
+                out.append((INFO, "Matches focused window", "no focused window to compare"))
+
+    n, u = s["browser"]
+    if n:
+        pct = 100 * u / n
+        out.append((OK if pct >= 60 else WARN, "Browser URLs", f"{u}/{n} browser fragments today have a URL ({pct:.0f}%)"))
+
+    # uploads
+    q = s["queue"]
+    pending = sum(v["n"] for v in q.values())
+    oldest = min((v["oldest"] for v in q.values() if v["n"] and v["oldest"]), default=None)
+    if pending:
+        age = now - oldest / 1000
+        lvl = OK if age < 900 else WARN if age < 2700 else FAIL
+        parts = ", ".join(f"{k} {v['n']}" for k, v in q.items() if v["n"])
+        out.append((lvl, "Upload queue", f"{pending} closed rows waiting ({parts}), oldest {dur(age)}"))
+    else:
+        out.append((OK, "Upload queue", "nothing waiting"))
+
+    pipe_ok = [t for t, lvl, m in s["log"] if lvl == "http" and "POST /pipeline/" in m and m.endswith(" - 200")]
+    if pipe_ok:
+        age = now - pipe_ok[-1]
+        lvl = OK if age < 600 or not clocked_in else WARN if age < 1800 else FAIL
+        out.append((lvl, "Last upload", f"POST /pipeline 200, {dur(age)} ago"))
+    elif clocked_in:
+        out.append((WARN, "Last upload", "no successful upload in today's log"))
+
+    hour = now - 3600
+    bad = Counter(m.split("Server call - ", 1)[1] for t, lvl, m in s["log"]
+                  if t >= hour and lvl == "http" and not m.endswith(" - 200") and not NOISE_CALLS.search(m))
+    if bad:
+        total = sum(bad.values())
+        top = "; ".join(f"{k} ×{v}" for k, v in bad.most_common(3))
+        lvl = INFO if total < 3 else WARN if total < 10 else FAIL
+        out.append((lvl, "Failed server calls (1h)", top))
+
+    errs = Counter(re.sub(r"\s+-\s+\w*Error:.*", "", m)[:90] for t, lvl, m in s["log"]
+                   if t >= hour and lvl == "error" and not NOISE_ERRORS.search(m))
+    if errs:
+        top = "; ".join(f"{k} ×{v}" for k, v in errs.most_common(3))
+        out.append((WARN, "Agent errors (1h)", top))
+
+    # privacy: what the org has turned on, and what is actually stored
+    st = s["settings"]
+    shots = st.get("screenshots") or 0
+    rec = (st.get("screenRecording") or {}).get("enabled")
+    media = {k: v for k, v in s["media"].items() if v}
+    inp = s["input"]
+    keys = (inp["k"] or 0) + (inp["c"] or 0) + (inp["sc"] or 0) if inp else 0
+    problems = []
+    if shots:
+        problems.append(f"screenshots ON ({shots}/h)")
+    if rec:
+        problems.append("screen recording ON")
+    if media:
+        problems.append("stored: " + ", ".join(f"{k} {v}" for k, v in media.items()))
+    if keys:
+        problems.append(f"input counts recorded today (keys {inp['k']}, clicks {inp['c']}, scroll {inp['sc']})")
+    if problems:
+        out.append((FAIL, "Privacy", "; ".join(problems)))
+    else:
+        out.append((OK, "Privacy", "screenshots off, recording off, no keystroke/click counts"))
+    extra = ""
+    if inp and (inp["cam"] or inp["mic"]):
+        extra = " (camera/mic in-use flag seen today)"
+    out.append((INFO, "Collected", "app, window title, URL, active/idle, camera/mic in-use flag" + extra))
+
+    upd = [m for t, lvl, m in s["log"] if m.startswith("update-")]
+    ver = None
+    if db is not None:
+        r = db.one("select agentVersion v from fragments order by start desc limit 1")
+        ver = r["v"] if r else None
+    if ver or upd:
+        out.append((INFO, "Version", f"{ver or '?'}" + (f", {upd[-1]}" if upd else "")))
+    return out
+
+
+def overall(results):
+    return max((lvl for lvl, *_ in results), default=OK)
+
+
+# ---------------------------------------------------------------- views
+def view_status():
+    db = DB()
+    try:
+        s = collect(db)
+        res = checks(s, db)
+    finally:
+        db.close()
+    width = max(len(label) for _, label, _ in res)
+    print(bold("Workpuls agent health") + dim(f"  {dt.datetime.now():%Y-%m-%d %H:%M:%S}"))
+    for lvl, label, detail in res:
+        print(f" {MARK[lvl]} {label.ljust(width)}  {detail}")
+    ov = overall(res)
+    print()
+    print(" " + {OK: c("32;1", "All good."), WARN: c("33;1", "Working, with warnings."),
+                 FAIL: c("31;1", "Something is wrong.")}[ov])
+    return ov
+
+
+def view_today(day=None):
+    day = dt.date.fromisoformat(day) if day else dt.date.today()
+    t0 = int(time.mktime(day.timetuple()) * 1000)
+    t1 = t0 + 86400 * 1000
+    now = int(time.time() * 1000)
+    db = DB()
+    try:
+        rows = db.q("select start, end, app, appFileName, url, active, processed from fragments "
+                    "where start < ? and (end > ? or end = 0) order by start", t1, t0)
+        shifts = db.q("select start, end from shifts where start < ? and (end > ? or end = 0)", t1, t0)
+        breaks = db.q("select start, end from breaks where start < ? and (end > ? or end = 0)", t1, t0)
+    finally:
+        db.close()
+    if not rows:
+        print(f"No tracked activity on {day}.")
+        return OK
+
+    active = idle = up = 0
+    apps, doms = Counter(), Counter()
+    hours = defaultdict(lambda: [0, 0])  # hour -> [active s, idle s]
+    for r in rows:
+        a, b = max(r["start"], t0), min(r["end"] or now, t1, now)
+        if b <= a:
+            continue
+        secs = (b - a) / 1000
+        if r["active"]:
+            active += secs
+            apps[r["app"] or r["appFileName"] or "?"] += secs
+            d = domain(r["url"])
+            if d:
+                doms[d] += secs
+        else:
+            idle += secs
+        if r["processed"]:
+            up += secs
+        # spread over hours
+        while a < b:
+            h_end = (a // 3600000 + 1) * 3600000
+            seg = min(b, h_end) - a
+            hr = dt.datetime.fromtimestamp(a / 1000).hour
+            hours[hr][0 if r["active"] else 1] += seg / 1000
+            a += seg
+
+    total = active + idle
+    shift_s = sum((min(x["end"] or now, t1) - max(x["start"], t0)) / 1000 for x in shifts)
+    break_s = sum((min(x["end"] or now, t1) - max(x["start"], t0)) / 1000 for x in breaks)
+
+    print(bold(f"Workpuls: {day:%A %d %b %Y}"))
+    print(f"  Clocked   {hm(shift_s)}" + (f"   breaks {hm(break_s)}" if break_s else ""))
+    print(f"  Tracked   {hm(total)}   active {c('32', hm(active))}   idle {c('33', hm(idle))}"
+          f"   ({100 * active / total if total else 0:.0f}% active)")
+    print(f"  Uploaded  {hm(up)} of {hm(total)}" + (dim("  (rest still queued)") if up < total - 60 else ""))
+
+    def table(title, counter, n=10):
+        print("\n" + bold(title))
+        top = counter.most_common(n)
+        if not top:
+            print(dim("  none"))
+            return
+        peak = top[0][1]
+        w = max(len(k) for k, _ in top)
+        for k, v in top:
+            bar = "█" * max(1, int(20 * v / peak))
+            print(f"  {k[:40].ljust(min(w, 40))}  {hm(v):>8}  {c('36', bar)}")
+
+    table("Top apps (active time)", apps)
+    table("Top domains (active time)", doms)
+
+    print("\n" + bold("Timeline") + dim("  (█ active, ░ idle, per hour)"))
+    for hr in sorted(hours):
+        a_s, i_s = hours[hr]
+        na, ni = round(a_s / 120), round(i_s / 120)  # 30 cols = 60 min
+        print(f"  {hr:02d}:00 {c('32', '█' * na)}{c('33', '░' * ni)}{' ' * max(0, 30 - na - ni)} "
+              + dim(f"{int(a_s // 60)}m active"))
+    return OK
+
+
+def view_waybar():
+    try:
+        db = DB()
+    except FileNotFoundError:
+        print(json.dumps({"text": "", "class": "off"}))
+        return OK
+    try:
+        s = collect(db, quick=True)
+        res = checks(s, db, retry=False)
+    finally:
+        db.close()
+    ov = overall(res)
+    if not s["agent"] and not s["clocked_in"]:
+        print(json.dumps({"text": "", "class": "off"}))
+        return OK
+    q = sum(v["n"] for v in s["queue"].values())
+    cls = {OK: "ok", WARN: "warn", FAIL: "fail"}[ov]
+    if not s["clocked_in"]:
+        cls = "out"
+    text = "󰥔 WP"
+    if ov != OK and s["clocked_in"]:
+        text += f" {q}" if q else " !"
+    sym = {OK: "✔", WARN: "⚠", FAIL: "✘", INFO: "•"}
+    tip = "\n".join(f"{sym[l]} {label}: {d}" for l, label, d in res
+                    if label not in ("Tracking", "Matches focused window", "Collected"))
+    print(json.dumps({"text": text, "tooltip": tip, "class": cls, "alt": cls}))
+    return ov
+
+
+def view_watch(interval=2.0):
+    out = sys.stdout
+    out.write("\x1b[?1049h\x1b[?25l")
+    mismatch = 0
+    try:
+        while True:
+            cols, lines = shutil.get_terminal_size()
+            buf = []
+            try:
+                db = DB()
+                try:
+                    s = collect(db)
+                    res = checks(s, db, retry=False)
+                    recent = db.q("select start, end, app, title, url, active, processed from fragments "
+                                  "order by start desc limit 12")
+                finally:
+                    db.close()
+            except Exception as e:  # keep the view alive through transient errors
+                buf.append(c("31", f"error reading agent data: {e}"))
+                res, recent, s = [], [], {"log": []}
+
+            # the focus check needs two polls in a row to disagree before it warns
+            for i, (lvl, label, d) in enumerate(res):
+                if label == "Matches focused window" and lvl == WARN:
+                    mismatch += 1
+                    if mismatch < 2:
+                        res[i] = (INFO, label, "catching up…")
+                elif label == "Matches focused window":
+                    mismatch = 0
+
+            buf.append(bold("wpstat watch") + dim(f"  {dt.datetime.now():%H:%M:%S}  Ctrl-C to quit"))
+            w = max((len(lb) for _, lb, _ in res), default=0)
+            for lvl, label, d in res:
+                buf.append(f" {MARK[lvl]} {label.ljust(w)}  {d}"[: cols + 20])
+            buf.append("")
+            buf.append(bold("Recent fragments") + dim("  (↑ uploaded, · queued)"))
+            for r in recent:
+                end = r["end"] or s.get("now_ms", 0)
+                act = c("32", "active") if r["active"] else c("33", "idle  ")
+                up = c("32", "↑") if r["processed"] else dim("·")
+                where = domain(r["url"]) or (r["title"] or "")
+                line = f" {up} {clock(r['start'])} {dur((end - r['start']) / 1000):>7} {act} {(r['app'] or '?')[:16]:16} {where}"
+                buf.append(line[: cols + 20])
+            buf.append("")
+            buf.append(bold("Server calls"))
+            calls = [(t, m) for t, lvl, m in s["log"] if lvl == "http"][-6:]
+            for t, m in calls:
+                m = m.replace("Server call - ", "")
+                col = "32" if m.endswith(" - 200") else "31"
+                buf.append(f"   {time.strftime('%H:%M:%S', time.localtime(t))} {c(col, m)}"[: cols + 20])
+            buf = buf[: lines - 1]
+            # overwrite in place (no full clear) so it doesn't flicker
+            out.write("\x1b[H" + "\x1b[K\n".join(buf) + "\x1b[K\x1b[J")
+            out.flush()
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        out.write("\x1b[?25h\x1b[?1049l")
+        out.flush()
+    return OK
+
+
+def main(argv):
+    if not os.path.exists(DB_PATH):
+        if "--waybar" in argv:
+            print(json.dumps({"text": "", "class": "off"}))
+            return 0
+        print(f"wpstat: no agent data at {AGENT_DIR}", file=sys.stderr)
+        return 2
+    if "--waybar" in argv:
+        # waybar hides a custom module whose command exits non-zero, which would hide
+        # the indicator exactly when it turns warn/fail; the state is in the JSON "class"
+        view_waybar()
+        return 0
+    if not argv or argv[0] in ("status", "check"):
+        return view_status()
+    if argv[0] == "today":
+        return view_today(argv[1] if len(argv) > 1 else None)
+    if argv[0] == "watch":
+        return view_watch()
+    print(__doc__.strip())
+    return 0 if argv[0] in ("-h", "--help", "help") else 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except BrokenPipeError:
+        sys.exit(0)

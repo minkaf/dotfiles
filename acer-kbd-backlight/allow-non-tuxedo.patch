@@ -1,0 +1,16 @@
+diff --git a/src/tuxedo_keyboard.c b/src/tuxedo_keyboard.c
+index 10d26c8..47eed56 100644
+--- a/src/tuxedo_keyboard.c
++++ b/src/tuxedo_keyboard.c
+@@ -199,8 +199,10 @@ static int __init tuxedo_keyboard_init(void)
+ {
+ 	TUXEDO_INFO("module init\n");
+ 
++	/* Local patch: allow Acer Aspire A715-59G (Clevo CLV0001 DCHU interface).
++	 * Only this module skips the check; nb04/nb05 etc. stay gated. */
+ 	if (!tuxedo_is_compatible())
+-		return -ENODEV;
++		TUXEDO_INFO("compatibility check bypassed (local patch)\n");
+ 
+ 	return 0;
+ }

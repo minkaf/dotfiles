@@ -1,0 +1,9 @@
+__pycache__/
+
+# Made by the theme script
+themes/.config/themes/current
+rofi/.config/rofi/colors.rasi
+dunst/.config/dunst/dunstrc.d/
+ghostty/.config/ghostty/colors
+tmux/.config/tmux/colors.conf
+waybar/.config/waybar/theme.css

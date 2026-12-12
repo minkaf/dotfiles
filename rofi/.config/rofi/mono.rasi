@@ -1,0 +1,107 @@
+/* Mono + palette red, matching the Waybar bar.
+   Small centred box, solid red tile on the selected row. */
+
+* {
+    bg:        #0e0e10;
+    bg-alt:    #1c1c21;
+    fg:        #ffffff;
+    fg-dim:    #b0b0b8;
+    faint:     #7c7c86;
+    accent:    #f43f5e;
+    on-accent: #0e0e10;
+    urgent:    #f43f5e;
+
+    font:             "MesloLGS Nerd Font Propo Bold 13";
+    background-color: transparent;
+    text-color:       @fg;
+}
+
+window {
+    location:         center;
+    width:            460px;
+    padding:          10px;
+    border:           2px solid;
+    border-color:     @accent;
+    border-radius:    10px;
+    background-color: @bg;
+}
+
+mainbox {
+    spacing:  8px;
+    children: [ inputbar, message, listview ];
+}
+
+inputbar {
+    padding:          8px 12px;
+    spacing:          10px;
+    border-radius:    7px;
+    background-color: @bg-alt;
+    children:         [ prompt, entry ];
+}
+prompt {
+    text-color: @accent;
+}
+entry {
+    placeholder:       "Search";
+    placeholder-color: @faint;
+    cursor:            text;
+}
+
+message {
+    padding:          6px 12px;
+    border-radius:    7px;
+    background-color: @bg-alt;
+}
+textbox {
+    text-color: @fg-dim;
+}
+
+listview {
+    lines:        7;
+    columns:      1;
+    fixed-height: false;
+    scrollbar:    false;
+    spacing:      2px;
+}
+
+element {
+    orientation:   horizontal;
+    children:      [ element-icon, element-text ];
+    padding:       7px 10px;
+    spacing:       10px;
+    border-radius: 7px;
+}
+element normal.normal,
+element alternate.normal {
+    background-color: transparent;
+    text-color:       @fg-dim;
+}
+element selected.normal {
+    background-color: @accent;
+    text-color:       @on-accent;
+}
+element normal.urgent,
+element alternate.urgent,
+element selected.urgent {
+    text-color: @urgent;
+}
+element normal.active,
+element alternate.active {
+    text-color: @fg;
+}
+element selected.active {
+    background-color: @accent;
+    text-color:       @on-accent;
+}
+
+element-icon {
+    size:             22px;
+    vertical-align:   0.5;
+    background-color: transparent;
+}
+element-text {
+    vertical-align:   0.5;
+    background-color: transparent;
+    text-color:       inherit;
+    highlight:        bold underline;
+}

@@ -1,0 +1,276 @@
+--- a/dist/lib/linux-desktop-integration.js	2026-11-30 08:10:42.180793965 +0800
++++ b/dist/lib/linux-desktop-integration.js	2026-11-30 08:10:42.188841065 +0800
+@@ -167,7 +167,10 @@
+             logger_1.logger.info('Linux Desktop Integration: Not running as AppImage, skipping');
+             return;
+         }
+-        logger_1.logger.info('Linux Desktop Integration: Starting integration');
++        // Wayland build: menu entry is managed by the AppImage installer (e.g. Shelly);
++        // don't write workpuls-agent.desktop, which would duplicate it / hijack the stock entry.
++        logger_1.logger.info('Linux Desktop Integration: disabled in Wayland build, skipping');
++        return;
+         try {
+             // Check if already installed and up to date
+             if (yield isDesktopFileUpToDate()) {
+--- a/node_modules/@insightfulio/tracker/dist/os/linux/index.js	2026-11-30 08:10:42.185343059 +0800
++++ b/node_modules/@insightfulio/tracker/dist/os/linux/index.js	2026-11-30 08:10:42.189102139 +0800
+@@ -8,6 +8,8 @@
+ const listeners_1 = require("../listeners");
+ const user = require("./user");
+ const browsers = require("./browsers");
++const hyprland = require("./hyprland");
++if (hyprland.isHyprland()) hyprland.startIdleWatcher();
+ const throwError = () => {
+     throw new common_1.NativeError('The native tracker binary is not found.');
+ };
+@@ -57,6 +59,10 @@
+ }
+ exports.isNativeTrackerBound = isNativeTrackerBound;
+ function getLastInputTimestamp() {
++    if (hyprland.isHyprland()) {
++        const t = hyprland.getLastInputTimestamp();
++        if (t !== null) return t;
++    }
+     if (listeners_1.latestInput.timestamp <= 0 || !addon.input.status()) {
+         listeners_1.latestInput.timestamp = addon.getLastInputTimestamp();
+     }
+@@ -66,10 +72,18 @@
+ function getActivity() {
+     return (0, tslib_1.__awaiter)(this, void 0, void 0, function* () {
+         try {
+-            let data = yield promisified.getActivity();
+-            data = browsers.getUrl(data);
++            let data;
++            if (hyprland.isHyprland()) {
++                data = yield hyprland.activeWindow();
++                data = browsers.getUrl(data);
++                data = yield hyprland.chromiumUrl(data);
++            }
++            else {
++                data = yield promisified.getActivity();
++                data = browsers.getUrl(data);
++            }
+             const timestamp = getLastInputTimestamp();
+-            const now = addon.getSystemTimestamp();
++            const now = getSystemTimestamp();
+             data.active = now - timestamp < (global.idleTime * 1000 || 120 * 1000);
+             return data;
+         }
+@@ -80,6 +94,7 @@
+ }
+ exports.getActivity = getActivity;
+ function getSystemTimestamp() {
++    if (hyprland.isHyprland() && hyprland.getLastInputTimestamp() !== null) return hyprland.getSystemTimestamp();
+     try {
+         return addon.getSystemTimestamp();
+     }
+@@ -145,6 +160,9 @@
+ exports.getGateways = getGateways;
+ function getScreenshot() {
+     return (0, tslib_1.__awaiter)(this, void 0, void 0, function* () {
++        if (hyprland.isHyprland()) {
++            throw new common_1.NativeError('Screenshots not supported on Hyprland');
++        }
+         try {
+             const data = yield promisified.getScreenshot();
+             return Buffer.from(data);
+--- a/node_modules/@insightfulio/tracker/dist/os/linux/hyprland.js	1970-01-01 07:30:00.000000000 +0730
++++ b/node_modules/@insightfulio/tracker/dist/os/linux/hyprland.js	1970-01-01 07:30:00.000000000 +0730
+@@ -0,0 +1,197 @@
++"use strict";
++// Hyprland (Wayland + XWayland) backend for @insightfulio/tracker on Linux.
++// Reports the real focused window, the real browser URL and real input idle time;
++// used only when running inside a Hyprland session.
++Object.defineProperty(exports, "__esModule", { value: true });
++const fs = require("fs");
++const os = require("os");
++const net = require("net");
++const path = require("path");
++const { spawn } = require("child_process");
++
++function socketPath() {
++    const sig = process.env.HYPRLAND_INSTANCE_SIGNATURE;
++    if (!sig) return null;
++    const base = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
++    return path.join(base, "hypr", sig, ".socket.sock");
++}
++let hyprCached = null;
++function isHyprland() {
++    if (hyprCached === null) {
++        const p = socketPath();
++        hyprCached = !!p && fs.existsSync(p);
++    }
++    return hyprCached;
++}
++exports.isHyprland = isHyprland;
++
++function hyprRequest(cmd, timeoutMs = 500) {
++    return new Promise((resolve, reject) => {
++        const chunks = [];
++        const sock = net.createConnection(socketPath());
++        const timer = setTimeout(() => { sock.destroy(); reject(new Error("Hyprland IPC timeout")); }, timeoutMs);
++        sock.on("connect", () => sock.write(cmd));
++        sock.on("data", (c) => chunks.push(c));
++        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
++        sock.on("close", () => { clearTimeout(timer); resolve(Buffer.concat(chunks).toString("utf8")); });
++    });
++}
++
++// "com.mitchellh.ghostty" -> "ghostty", "chromium" -> "chromium"
++function appNameFromClass(cls) {
++    if (!cls) return "Unknown";
++    const parts = cls.split(".");
++    return parts.length > 1 ? parts[parts.length - 1] : cls;
++}
++
++function activeWindow() {
++    return hyprRequest("j/activewindow").then((raw) => {
++        let w;
++        try { w = JSON.parse(raw); } catch (e) { throw new Error("Couldn't get active window. Bad Hyprland reply."); }
++        if (!w || !w.address) throw new Error("Couldn't get active window. No active window.");
++        let exe = "";
++        let comm = "";
++        try { exe = fs.readlinkSync(`/proc/${w.pid}/exe`); } catch (e) { /* process gone / not ours */ }
++        try { comm = fs.readFileSync(`/proc/${w.pid}/comm`, "utf8").trim(); } catch (e) { /* ignore */ }
++        const fileName = exe ? path.basename(exe) : comm;
++        return {
++            pid: w.pid,
++            app: appNameFromClass(w.initialClass || w.class || fileName),
++            appFileName: fileName || w.initialClass || w.class || "",
++            appFilePath: exe,
++            version: "",
++            title: w.title || "",
++            url: "",
++            document: "",
++        };
++    });
++}
++exports.activeWindow = activeWindow;
++
++// ---- Chromium-family URL lookup (port of the addon's ChromeHistory title -> url match) ----
++const BROWSERS = {
++    chromium: { dir: ".config/chromium", suffix: " - Chromium" },
++    chrome: { dir: ".config/google-chrome", suffix: " - Google Chrome" },
++    "google-chrome": { dir: ".config/google-chrome", suffix: " - Google Chrome" },
++    brave: { dir: ".config/BraveSoftware/Brave-Browser", suffix: " - Brave" },
++    vivaldi: { dir: ".config/vivaldi", suffix: " - Vivaldi" },
++    "vivaldi-bin": { dir: ".config/vivaldi", suffix: " - Vivaldi" },
++    opera: { dir: ".config/opera", suffix: " - Opera" },
++    msedge: { dir: ".config/microsoft-edge", suffix: " - Microsoft​ Edge" },
++};
++let sqlite3 = null;
++const historyCopies = new Map(); // srcPath -> { mtimeMs, copyPath }
++const urlCache = new Map(); // key -> { url, at }
++
++function historyFiles(dir) {
++    const root = path.join(os.homedir(), dir);
++    let entries = [];
++    try { entries = fs.readdirSync(root); } catch (e) { return []; }
++    return entries
++        .filter((d) => d === "Default" || d.startsWith("Profile "))
++        .map((d) => path.join(root, d, "History"))
++        .filter((f) => fs.existsSync(f));
++}
++
++function freshCopy(src) {
++    const st = fs.statSync(src);
++    const prev = historyCopies.get(src);
++    if (prev && prev.mtimeMs === st.mtimeMs) return prev.copyPath;
++    const copyPath = path.join(os.tmpdir(), `wp-hist-${Buffer.from(src).toString("hex").slice(-24)}.sqlite`);
++    fs.copyFileSync(src, copyPath);
++    historyCopies.set(src, { mtimeMs: st.mtimeMs, copyPath });
++    return copyPath;
++}
++
++function queryUrl(dbPath, title) {
++    return new Promise((resolve) => {
++        if (!sqlite3) sqlite3 = require("sqlite3");
++        const db = new sqlite3.Database(dbPath, sqlite3.OPEN_READONLY, (err) => {
++            if (err) return resolve("");
++            db.get("SELECT url, last_visit_time AS t FROM urls WHERE title = ? ORDER BY last_visit_time DESC LIMIT 1", [title], (e, row) => {
++                db.close();
++                resolve(!e && row ? { url: row.url, t: row.t } : "");
++            });
++        });
++    });
++}
++
++// host (name.tld or IPv4 or localhost) followed by :port and/or /path, no spaces
++const URL_TITLE = /^(localhost|[\w-]+(\.[\w-]+)+)(:\d+(\/\S*)?|\/\S*)$/;
++
++function chromiumUrl(activity) {
++    const b = BROWSERS[(activity.appFileName || "").toLowerCase()];
++    if (!b || activity.url) return Promise.resolve(activity);
++    let title = activity.title || "";
++    if (title.endsWith(b.suffix)) title = title.slice(0, -b.suffix.length);
++    const key = `${b.dir}\n${title}`;
++    const hit = urlCache.get(key);
++    // Chromium writes History in batches, so a just-opened page may not be there yet:
++    // keep found URLs for 30 s, but retry misses after 3 s.
++    if (hit && Date.now() - hit.at < (hit.url ? 30000 : 3000)) { activity.url = hit.url; return Promise.resolve(activity); }
++    const lookups = historyFiles(b.dir).map((f) => {
++        try { return queryUrl(freshCopy(f), title); } catch (e) { return Promise.resolve(""); }
++    });
++    return Promise.all(lookups).then((rows) => {
++        const best = rows.filter(Boolean).sort((x, y) => y.t - x.t)[0];
++        activity.url = best ? best.url : "";
++        // Pages without a <title> show their URL as the window title, minus the scheme
++        // (e.g. "vercel.com/ora-tech", "127.0.0.1:35159/cb"). Use that as-is, only when
++        // History has nothing and it has a path or port, so ordinary titles never match.
++        if (!activity.url && URL_TITLE.test(title)) activity.url = title;
++        urlCache.set(key, { url: activity.url, at: Date.now() });
++        return activity;
++    });
++}
++exports.chromiumUrl = chromiumUrl;
++
++// ---- Idle via ext-idle-notify-v1 (wl-idle-watch helper) ----
++const IDLE_TIMEOUT_MS = 1000;
++let watcher = null;
++let watcherOk = false;
++let isIdle = false;
++let lastInput = Date.now();
++
++function helperPath() {
++    const candidates = [
++        process.env.WP_IDLE_HELPER,
++        process.resourcesPath && path.join(process.resourcesPath, "bin", "wl-idle-watch"),
++    ].filter(Boolean);
++    return candidates.find((p) => fs.existsSync(p));
++}
++
++function ensureWatcher() {
++    if (watcher) return;
++    const bin = helperPath();
++    if (!bin) return;
++    watcher = spawn(bin, [String(IDLE_TIMEOUT_MS)], { stdio: ["ignore", "pipe", "ignore"] });
++    let buf = "";
++    watcher.stdout.on("data", (c) => {
++        buf += c.toString();
++        let i;
++        while ((i = buf.indexOf("\n")) >= 0) {
++            const [ev, ts] = buf.slice(0, i).split(" ");
++            buf = buf.slice(i + 1);
++            const t = Number(ts) || Date.now();
++            if (ev === "ready") watcherOk = true;
++            else if (ev === "idle") { isIdle = true; lastInput = t - IDLE_TIMEOUT_MS; }
++            else if (ev === "resumed") { isIdle = false; lastInput = t; }
++        }
++    });
++    watcher.on("exit", () => { watcherOk = false; watcher = null; });
++    process.once("exit", () => { try { watcher && watcher.kill(); } catch (e) { /* ignore */ } });
++}
++
++// Returns epoch ms of last real input, or null if the helper isn't available.
++function getLastInputTimestamp() {
++    ensureWatcher();
++    if (!watcherOk) return null;
++    return isIdle ? lastInput : Date.now();
++}
++exports.getLastInputTimestamp = getLastInputTimestamp;
++exports.startIdleWatcher = ensureWatcher;
++
++function getSystemTimestamp() {
++    return Date.now();
++}
++exports.getSystemTimestamp = getSystemTimestamp;

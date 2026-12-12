@@ -1,0 +1,10 @@
+configuration {
+    show-icons:          true;
+    drun-display-format: "{name}";
+    display-drun:        "";
+    display-run:         "";
+    display-window:      "";
+}
+
+/* colours and layout live in the theme; tweak sizes there */
+@theme "~/.config/rofi/mono.rasi"
