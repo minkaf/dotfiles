@@ -67,7 +67,7 @@
         "calendar": {
             "mode": "month",
             "format": {
-                "today": "<span color='#f43f5e'><b>{}</b></span>"
+                "today": "<span color='#9ec5d6'><b>{}</b></span>"
             }
         }
     },

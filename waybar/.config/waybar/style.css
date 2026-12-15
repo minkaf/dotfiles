@@ -1,11 +1,11 @@
-/* Mono + palette red: solid near-black, white text, #f43f5e accent.
+/* Mono + rain blue: solid near-black, white text, #9ec5d6 accent.
    Works on any wallpaper. */
 @define-color bg      #0e0e10;   /* solid near-black */
-@define-color edge    @accent;   /* block outline: accent red */
+@define-color edge    @accent;   /* block outline: accent */
 @define-color fg      #ffffff;   /* main text */
 @define-color dim     #b0b0b8;   /* stats, window title, inactive workspaces */
 @define-color faint   #7c7c86;   /* empty workspaces only */
-@define-color accent  #f43f5e;   /* palette red (same as crit): active workspace, outlines */
+@define-color accent  #9ec5d6;   /* rain blue: active workspace, outlines */
 @define-color on-accent #0e0e10; /* text on the accent fill */
 @define-color warn    #fbbf24;   /* amber: charging / warning */
 @define-color crit    #f43f5e;   /* red: critical */
