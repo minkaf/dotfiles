@@ -9,7 +9,7 @@
     "spacing": 0,
     "reload_style_on_change": true,
 
-    "modules-left": ["clock", "hyprland/window", "custom/cava", "custom/media"],
+    "modules-left": ["clock", "hyprland/window"], // "custom/cava", "custom/media"
     "modules-center": ["hyprland/workspaces"],
     "modules-right": ["custom/workpuls", "custom/recording", "tray", "cpu", "memory", "temperature", "backlight", "pulseaudio", "network", "battery"],
 
