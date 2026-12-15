@@ -24,13 +24,17 @@ window#waybar {
     color: @fg;
 }
 
-/* the three islands; matches Hyprland rounding = 4 */
-.modules-left,
-.modules-center,
-.modules-right {
+/* one connected bar; matches Hyprland rounding = 4.
+   Styled on the inner box: the window itself paints square corners. */
+window#waybar > box {
     background: @bg;
     border: 2px solid @edge;
     border-radius: 4px;
+}
+
+.modules-left,
+.modules-center,
+.modules-right {
     padding: 0 4px;
 }
 
