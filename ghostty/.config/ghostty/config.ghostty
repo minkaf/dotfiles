@@ -28,7 +28,6 @@
 # ==========================
 # # The config file consists of simple key-value pairs,
 # # separated by equals signs.
-# font-family = Iosevka
 # window-padding-x = 2
 #
 # # Spacing around the equals sign does not matter.
@@ -52,10 +51,11 @@ background = #000000
 # resize-overlay-duration = 4s 200ms
 window-decoration = server
 resize-overlay = never
-font-size = 15
+font-family = UbuntuMono Nerd Font Mono
+font-size = 19
 confirm-close-surface = false
-window-padding-x = 2
-window-padding-y = 2
+window-padding-x = 0
+window-padding-y = 0
 window-padding-balance = equal
 
 cursor-style = block
@@ -63,8 +63,8 @@ cursor-style-blink = true
 
 shell-integration-features = no-cursor
 
-background-opacity = 0.75
-background-blur = 20
+background-opacity = 0.85
+background-blur = false
 
 font-feature = -calt
 font-feature = -liga

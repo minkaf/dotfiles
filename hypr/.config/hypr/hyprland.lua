@@ -394,6 +394,14 @@ hl.window_rule({
 -- })
 -- overlayLayerRule:set_enabled(false)
 
+-- Keep the wallpaper sharp behind the terminal
+hl.window_rule({
+	name = "ghostty-no-blur",
+	match = { class = "com.mitchellh.ghostty" },
+
+	no_blur = true,
+})
+
 -- Hyprland-run windowrule
 hl.window_rule({
 	name = "move-hyprland-run",

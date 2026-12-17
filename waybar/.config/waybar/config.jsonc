@@ -1,4 +1,4 @@
-// "Mono + palette red" — small connected bar for Hyprland
+// "Mono + palette red" — small three-island bar for Hyprland
 {
     "layer": "top",
     "position": "top",
@@ -62,7 +62,8 @@
     },
 
     "clock": {
-        "format": "{:%a %d  %H:%M}",
+        "interval": 1,
+        "format": "{:%a %d  %H:%M:%S}",
         "tooltip-format": "<tt><small>{calendar}</small></tt>",
         "calendar": {
             "mode": "month",

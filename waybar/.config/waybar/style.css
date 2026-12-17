@@ -1,6 +1,7 @@
-/* Mono + rain blue: solid near-black, white text, #9ec5d6 accent.
+/* Mono + rain blue: see-through near-black, white text, #9ec5d6 accent.
    Works on any wallpaper. */
-@define-color bg      #0e0e10;   /* solid near-black */
+@define-color bg      #0e0e10;   /* solid near-black: tooltips */
+@define-color island  alpha(@bg, 0.8); /* bar islands: lower = more see-through */
 @define-color edge    @accent;   /* block outline: accent */
 @define-color fg      #ffffff;   /* main text */
 @define-color dim     #b0b0b8;   /* stats, window title, inactive workspaces */
@@ -24,17 +25,13 @@ window#waybar {
     color: @fg;
 }
 
-/* one connected bar; matches Hyprland rounding = 4.
-   Styled on the inner box: the window itself paints square corners. */
-window#waybar > box {
-    background: @bg;
-    border: 2px solid @edge;
-    border-radius: 4px;
-}
-
+/* the three islands; matches Hyprland rounding = 4 */
 .modules-left,
 .modules-center,
 .modules-right {
+    background: @island;
+    border: 2px solid @edge;
+    border-radius: 4px;
     padding: 0 4px;
 }
 
