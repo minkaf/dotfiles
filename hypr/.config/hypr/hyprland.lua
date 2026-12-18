@@ -32,7 +32,7 @@ hl.monitor({
 
 -- Set programs that you use
 local terminal = "ghostty"
-local fileManager = "nautilus"
+local fileManager = "thunar"
 local menu = "rofi -show drun"
 
 -------------------
@@ -86,13 +86,13 @@ hl.env("HYPRCURSOR_SIZE", "24")
 -- Refer to https://wiki.hypr.land/configuring/core/config-options/
 hl.config({
 	general = {
-		gaps_in = 5,
-		gaps_out = 5,
+		gaps_in = 0,
+		gaps_out = 0,
 
 		border_size = 2,
 
 		col = {
-			active_border = "rgba(9ec5d6ee)",
+			active_border = "rgba(d6a3b0ee)",
 			inactive_border = "rgba(2a2a30ff)",
 		},
 
@@ -106,7 +106,7 @@ hl.config({
 	},
 
 	decoration = {
-		rounding = 4,
+		rounding = 0,
 		rounding_power = 2,
 
 		-- Change transparency of focused and unfocused windows
@@ -183,6 +183,30 @@ hl.animation({ leaf = "zoomFactor", enabled = true, speed = 7, bezier = "quick" 
 hl.config({
 	dwindle = {
 		preserve_split = true, -- You probably want this
+	},
+})
+
+-- Groups (tabbed mode, Super + W), styled in dusty rose
+hl.config({
+	binds = {
+		movefocus_cycles_groupfirst = true, -- Super + h/j/k/l walks through tabs first, like i3
+	},
+	group = {
+		col = {
+			border_active = "rgba(d6a3b0ee)",
+			border_inactive = "rgba(2a2a30ff)",
+		},
+		groupbar = {
+			gradients = true, -- filled tabs instead of thin lines
+			height = 16,
+			font_size = 11,
+			col = {
+				active = "rgba(d6a3b0ee)",
+				inactive = "rgba(2a2a30ee)",
+			},
+			text_color = "rgba(0e0e10ff)",
+			text_color_inactive = "rgba(b0b0b8ff)",
+		},
 	},
 })
 
@@ -287,11 +311,45 @@ hl.bind(mainMod .. " + l", hl.dsp.focus({ direction = "right" }))
 hl.bind(mainMod .. " + k", hl.dsp.focus({ direction = "up" }))
 hl.bind(mainMod .. " + j", hl.dsp.focus({ direction = "down" }))
 
--- Swap windows with direction
-hl.bind(mainMod .. " + Shift + h", hl.dsp.window.swap({ direction = "left" }))
-hl.bind(mainMod .. " + Shift + l", hl.dsp.window.swap({ direction = "right" }))
-hl.bind(mainMod .. " + Shift + k", hl.dsp.window.swap({ direction = "up" }))
-hl.bind(mainMod .. " + Shift + j", hl.dsp.window.swap({ direction = "down" }))
+-- Tabbed mode, like i3: Super + W pulls every tiled window on the workspace into one
+-- group (tabs); pressing it again on a grouped window dissolves the group.
+hl.bind(mainMod .. " + W", function()
+	local win = hl.get_active_window()
+	if not win then
+		return
+	end
+
+	-- already tabbed: dissolve it
+	if win.group then
+		hl.dispatch(hl.dsp.group.toggle())
+		return
+	end
+
+	hl.dispatch(hl.dsp.group.toggle())
+	local group = win.group
+	if not group or win.floating or not win.workspace then
+		return -- floating windows only group themselves
+	end
+
+	-- add every other tiled window (an existing group gets merged in whole)
+	for _, w in ipairs(hl.get_workspace_windows(win.workspace)) do
+		if not w.floating and w.group ~= group then
+			group:add(w)
+		end
+	end
+
+	-- adding moves the active tab to the last window; go back to the one we started on
+	hl.dispatch(hl.dsp.focus({ window = win }))
+end)
+
+-- Move windows with direction, group-aware:
+--   next window over is in a group -> join that group
+--   this window is in a group      -> leave it in that direction
+--   otherwise                      -> plain move in the layout
+hl.bind(mainMod .. " + Shift + h", hl.dsp.window.move({ direction = "left", group_aware = true }))
+hl.bind(mainMod .. " + Shift + l", hl.dsp.window.move({ direction = "right", group_aware = true }))
+hl.bind(mainMod .. " + Shift + k", hl.dsp.window.move({ direction = "up", group_aware = true }))
+hl.bind(mainMod .. " + Shift + j", hl.dsp.window.move({ direction = "down", group_aware = true }))
 
 -- reload wallpaper
 hl.bind(mainMod .. " + Shift + r", hl.dsp.exec_cmd("pkill hyprpaper; hyprpaper"))

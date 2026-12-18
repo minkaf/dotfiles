@@ -1,4 +1,4 @@
-/* Mono + rain blue: see-through near-black, white text, #9ec5d6 accent.
+/* Mono + dusty rose: see-through near-black, white text, #d6a3b0 accent.
    Works on any wallpaper. */
 @define-color bg      #0e0e10;   /* solid near-black: tooltips */
 @define-color island  alpha(@bg, 0.8); /* bar islands: lower = more see-through */
@@ -6,7 +6,8 @@
 @define-color fg      #ffffff;   /* main text */
 @define-color dim     #b0b0b8;   /* stats, window title, inactive workspaces */
 @define-color faint   #7c7c86;   /* empty workspaces only */
-@define-color accent  #9ec5d6;   /* rain blue: active workspace, outlines */
+@define-color sep     @faint;    /* thin dividers between entries */
+@define-color accent  #d6a3b0;   /* dusty rose: active workspace, outlines */
 @define-color on-accent #0e0e10; /* text on the accent fill */
 @define-color warn    #fbbf24;   /* amber: charging / warning */
 @define-color crit    #f43f5e;   /* red: critical */
@@ -25,25 +26,33 @@ window#waybar {
     color: @fg;
 }
 
-/* the three islands; matches Hyprland rounding = 4 */
+/* one flat strip: no outline, no corners, no gaps between the groups;
+   matches Hyprland gaps = 0, border_size = 2, rounding = 0 */
+window#waybar > box {
+    background: @island;
+}
+
 .modules-left,
 .modules-center,
 .modules-right {
-    background: @island;
-    border: 2px solid @edge;
-    border-radius: 4px;
     padding: 0 4px;
+}
+
+/* try-out: tint the left and right groups so they stand out from the strip */
+.modules-left,
+.modules-right {
+    background: alpha(@accent, 0.2);
 }
 
 /* workspaces: plain numbers in even tiles; active one is a solid sky tile */
 #workspaces button {
     min-width: 24px;
     padding: 0 2px;
-    margin: 4px 1px;
+    margin: 0 1px;
     color: @dim;
     background: transparent;
     box-shadow: none;
-    border-radius: 3px;
+    border-radius: 0;
     transition: all 0.2s ease;
 }
 #workspaces button label {
@@ -76,7 +85,7 @@ window#waybar {
     font-weight: normal;
     padding: 0 10px;
     margin: 7px 0;
-    border-left: 1px solid #3a3a42;
+    border-left: 1px solid @sep;
 }
 window#waybar.empty #window {
     border: none;
@@ -89,7 +98,7 @@ window#waybar.empty #window {
     color: @accent;
     padding: 0 10px;
     margin: 7px 0;
-    border-left: 1px solid #3a3a42;
+    border-left: 1px solid @sep;
 }
 
 /* now playing, right after the visualizer; hides itself when idle */
@@ -105,7 +114,7 @@ window#waybar.empty #window {
     color: @crit;
     margin: 7px 0;
     padding: 0 10px 0 8px;
-    border-right: 1px solid #3a3a42;
+    border-right: 1px solid @sep;
     animation: rec-blink 1.2s ease-in-out infinite;
 }
 
@@ -114,7 +123,7 @@ window#waybar.empty #window {
     color: @dim;
     margin: 7px 0;
     padding: 0 10px 0 8px;
-    border-right: 1px solid #3a3a42;
+    border-right: 1px solid @sep;
 }
 #custom-workpuls.out  { color: @faint; }
 #custom-workpuls.warn { color: @warn; }
@@ -124,7 +133,7 @@ window#waybar.empty #window {
 #tray {
     margin: 7px 0;
     padding: 0 10px 0 8px;
-    border-right: 1px solid #3a3a42;
+    border-right: 1px solid @sep;
 }
 #tray > .passive { -gtk-icon-effect: dim; }
 #tray > .needs-attention { -gtk-icon-effect: highlight; }
@@ -141,7 +150,7 @@ window#waybar.empty #window {
 /* stats group (cpu, ram, temp) reads quieter than the controls */
 #cpu, #memory, #temperature { color: @dim; }
 /* thin divider between stats and controls */
-#temperature { border-right: 1px solid #3a3a42; margin: 7px 0; padding: 0 10px 0 8px; }
+#temperature { border-right: 1px solid @sep; margin: 7px 0; padding: 0 10px 0 8px; }
 #cpu.warning, #memory.warning { color: @warn; }
 #cpu.critical, #memory.critical, #temperature.critical { color: @crit; }
 #pulseaudio.muted,

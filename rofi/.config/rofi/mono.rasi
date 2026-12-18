@@ -7,7 +7,7 @@
     fg:        #ffffff;
     fg-dim:    #b0b0b8;
     faint:     #7c7c86;
-    accent:    #9ec5d6;
+    accent:    #d6a3b0;
     on-accent: #0e0e10;
     urgent:    #f43f5e;
 
